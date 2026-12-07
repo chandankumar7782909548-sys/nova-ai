@@ -63,13 +63,15 @@
         </intent>
     </queries>
 
-    <application
+       <application
         android:name=".NovaApplication"
         android:allowBackup="false"
-        android:icon="@android:drawable/sym_def_app_icon"
+        android:icon="@drawable/nova_app_icon"
+        android:roundIcon="@drawable/nova_app_icon"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.NovaAI">
+
 
         <activity
             android:name=".MainActivity"
