@@ -24,6 +24,7 @@ data class MemoryEntry(
 
 data class NovaSettingsState(
     val ownerTitle: String = "Boss Chandan",
+    val geminiApiKey: String = "",
     val defaultLanguage: String = "Hinglish",
     val darkTheme: Boolean = true,
     val requireSendConfirmation: Boolean = true,
@@ -36,6 +37,7 @@ data class NovaSettingsState(
 class NovaMemoryStore(private val context: Context) {
 
     private object Keys {
+        val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
         val DEFAULT_LANGUAGE = stringPreferencesKey("default_language")
         val DARK_THEME = booleanPreferencesKey("dark_theme")
         val REQUIRE_CONFIRMATION = booleanPreferencesKey("require_send_confirmation")
@@ -49,6 +51,7 @@ class NovaMemoryStore(private val context: Context) {
         val rawMemories = prefs[Keys.MEMORIES_JSON] ?: defaultMemoriesJson()
         NovaSettingsState(
             ownerTitle = "Boss Chandan",
+            geminiApiKey = prefs[Keys.GEMINI_API_KEY] ?: "",
             defaultLanguage = prefs[Keys.DEFAULT_LANGUAGE] ?: "Hinglish",
             darkTheme = prefs[Keys.DARK_THEME] ?: true,
             requireSendConfirmation = prefs[Keys.REQUIRE_CONFIRMATION] ?: true,
@@ -57,6 +60,10 @@ class NovaMemoryStore(private val context: Context) {
             frequentApps = prefs[Keys.FREQUENT_APPS] ?: setOf("YouTube", "WhatsApp", "Chrome"),
             memories = parseMemories(rawMemories)
         )
+    }
+
+    suspend fun setGeminiApiKey(apiKey: String) {
+        context.novaDataStore.edit { it[Keys.GEMINI_API_KEY] = apiKey.trim() }
     }
 
     suspend fun setLanguage(language: String) {
