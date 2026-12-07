@@ -1,0 +1,6 @@
+{
+  "name": "NOVA AI — Chandan's Personal Mobile Intelligence",
+  "description": "Human-like Android personal AI assistant for Boss Chandan featuring Gemini Live voice in Hindi, Hinglish, and English, 3D voice-reactive orb, accessibility automation, and a complete Kotlin Jetpack Compose Android Studio project.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

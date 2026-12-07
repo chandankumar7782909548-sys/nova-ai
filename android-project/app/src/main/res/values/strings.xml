@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NOVA AI</string>
+    <string name="accessibility_service_label">NOVA AI Assistant Control</string>
+    <string name="accessibility_service_description">Allows NOVA AI to observe non-sensitive screen layout and perform user-approved taps, scrolls, and text input for Boss Chandan. Password, OTP, and banking fields are strictly redacted and never read.</string>
+</resources>
