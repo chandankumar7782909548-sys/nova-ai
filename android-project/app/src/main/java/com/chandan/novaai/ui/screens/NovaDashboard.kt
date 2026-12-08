@@ -349,6 +349,42 @@ private fun SettingsTab(
 }
 
 @Composable
+fun SafeDrawableImage(
+    resId: Int,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop
+) {
+    val context = LocalContext.current
+    val bitmap = remember(resId) {
+        try {
+            val opts = android.graphics.BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            android.graphics.BitmapFactory.decodeResource(context.resources, resId, opts)
+            var sample = 1
+            while (opts.outWidth / sample > 700 || opts.outHeight / sample > 700) {
+                sample *= 2
+            }
+            val loadOpts = android.graphics.BitmapFactory.Options().apply {
+                inSampleSize = sample
+            }
+            android.graphics.BitmapFactory.decodeResource(context.resources, resId, loadOpts)
+        } catch (e: Exception) {
+            null
+        }
+    }
+    if (bitmap != null) {
+        Image(
+            bitmap = androidx.compose.ui.graphics.asImageBitmap(bitmap),
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier
+        )
+    }
+}
+
+@Composable
 fun AboutNovaTab() {
     val context = LocalContext.current
     val cardBg = Color(0xFF16122B)
@@ -364,8 +400,8 @@ fun AboutNovaTab() {
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier.fillMaxWidth().border(1.dp, borderColor, RoundedCornerShape(18.dp))
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.nova_banner),
+            SafeDrawableImage(
+                resId = R.drawable.nova_banner,
                 contentDescription = "About NOVA AI Banner",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxWidth().height(180.dp)
@@ -379,8 +415,8 @@ fun AboutNovaTab() {
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Image(
-                        painter = painterResource(id = R.drawable.nova_app_icon),
+                    SafeDrawableImage(
+                        resId = R.drawable.nova_app_icon,
                         contentDescription = "NOVA Logo",
                         modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
                     )
@@ -400,7 +436,7 @@ fun AboutNovaTab() {
                     shape = RoundedCornerShape(20.dp)
                 ) {
                     Text(
-                        "  ⚡ Version 1.1 · Powered by Gemini & Offline AI  ",
+                        "  ⚡ Version 1.2 · Powered by Gemini & Offline AI  ",
                         fontSize = 11.sp,
                         color = Color(0xFF00E5FF),
                         modifier = Modifier.padding(vertical = 4.dp, horizontal = 8.dp)
@@ -420,8 +456,8 @@ fun AboutNovaTab() {
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text("FOUNDER & DEVELOPER", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB388FF))
-                Image(
-                    painter = painterResource(id = R.drawable.chandan_ceo),
+                SafeDrawableImage(
+                    resId = R.drawable.chandan_ceo,
                     contentDescription = "Chandan Kumar CEO",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -445,7 +481,7 @@ fun AboutNovaTab() {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(
                 onClick = {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://instagram.com"))
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.instagram.com/smart_chandan8521"))
                     context.startActivity(intent)
                 },
                 modifier = Modifier.weight(1f),
