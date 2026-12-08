@@ -1,7 +1,5 @@
 package com.chandan.novaai.ui.screens
 
-import androidx.compose.ui.graphics.asImageBitmap
-
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.Image
@@ -357,34 +355,29 @@ fun SafeDrawableImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop
 ) {
-    val context = LocalContext.current
-    val bitmap = remember(resId) {
-        try {
-            val opts = android.graphics.BitmapFactory.Options().apply {
-                inJustDecodeBounds = true
+    androidx.compose.ui.viewinterop.AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            android.widget.ImageView(ctx).apply {
+                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                val opts = android.graphics.BitmapFactory.Options().apply {
+                    inJustDecodeBounds = true
+                }
+                android.graphics.BitmapFactory.decodeResource(ctx.resources, resId, opts)
+                var sample = 1
+                while (opts.outWidth / sample > 700 || opts.outHeight / sample > 700) {
+                    sample *= 2
+                }
+                val loadOpts = android.graphics.BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                }
+                val bmp = android.graphics.BitmapFactory.decodeResource(ctx.resources, resId, loadOpts)
+                setImageBitmap(bmp)
             }
-            android.graphics.BitmapFactory.decodeResource(context.resources, resId, opts)
-            var sample = 1
-            while (opts.outWidth / sample > 700 || opts.outHeight / sample > 700) {
-                sample *= 2
-            }
-            val loadOpts = android.graphics.BitmapFactory.Options().apply {
-                inSampleSize = sample
-            }
-            android.graphics.BitmapFactory.decodeResource(context.resources, resId, loadOpts)
-        } catch (e: Exception) {
-            null
         }
-    }
-        if (bitmap != null) {
-        Image(
-            bitmap = asImageBitmap(bitmap),
-            contentDescription = contentDescription,
-            contentScale = contentScale,
-            modifier = modifier
-        )
-    }
+    )
 }
+
 
 
 @Composable
