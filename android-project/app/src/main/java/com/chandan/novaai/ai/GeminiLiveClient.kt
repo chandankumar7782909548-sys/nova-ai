@@ -53,6 +53,8 @@ class GeminiLiveClient(
     private var shouldStayConnected = false
     private var currentLanguage = "Hinglish"
     private var currentVoice = "Aoede"
+    private var currentApiKey = ""
+
 
     private val _state = MutableStateFlow(LiveConnectionState.DISCONNECTED)
     val state: StateFlow<LiveConnectionState> = _state
