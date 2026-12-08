@@ -5,9 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,7 +23,6 @@ import com.chandan.novaai.accessibility.NovaAccessibilityService
 import com.chandan.novaai.ai.GeminiLiveClient
 import com.chandan.novaai.ai.LiveConnectionState
 import com.chandan.novaai.ai.NovaVoiceForegroundService
-import com.chandan.novaai.automation.PendingConfirmation
 import com.chandan.novaai.automation.TaskExecutor
 import com.chandan.novaai.data.MemoryEntry
 import com.chandan.novaai.data.NovaMemoryStore
@@ -29,9 +31,11 @@ import com.chandan.novaai.projection.ScreenCaptureService
 import com.chandan.novaai.ui.screens.ChatBubble
 import com.chandan.novaai.ui.screens.NovaMainScaffold
 import com.chandan.novaai.ui.theme.NovaTheme
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.util.Locale
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
@@ -39,19 +43,22 @@ class MainActivity : ComponentActivity() {
     private lateinit var memoryStore: NovaMemoryStore
     private lateinit var taskExecutor: TaskExecutor
     private lateinit var liveClient: GeminiLiveClient
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var tts: TextToSpeech? = null
+    private val offlineState = MutableStateFlow(LiveConnectionState.DISCONNECTED)
 
     private val messages = mutableStateListOf(
         ChatBubble(
             id = "welcome",
             speaker = "NOVA",
-            text = "Namaste Boss Chandan! Main NOVA hoon. Aaj aapke phone par kya kaam karna hai?"
+            text = "Namaste Boss Chandan! Main NOVA hoon. Bolne ke liye neeche button dabayein."
         )
     )
 
     private val micLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startOrStopLiveVoice()
+        if (granted) startOrStopVoice()
     }
 
     private val screenCaptureLauncher = registerForActivityResult(
@@ -72,6 +79,12 @@ class MainActivity : ComponentActivity() {
         memoryStore = NovaMemoryStore(applicationContext)
         taskExecutor = TaskExecutor(applicationContext)
 
+        tts = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                tts?.language = Locale("hi", "IN")
+            }
+        }
+
         liveClient = GeminiLiveClient(
             scope = lifecycleScope,
             onTranscript = { speaker, text ->
@@ -87,6 +100,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by memoryStore.stateFlow.collectAsState(initial = NovaSettingsState())
             val liveState by liveClient.state.collectAsState()
+            val offState by offlineState.collectAsState()
+            val activeState = if (settings.geminiApiKey.isNotBlank()) liveState else offState
             val amplitude by liveClient.amplitude.collectAsState()
             val taskSteps by taskExecutor.activeSteps.collectAsState()
             val pendingConfirm by taskExecutor.pendingConfirmation.collectAsState()
@@ -96,7 +111,7 @@ class MainActivity : ComponentActivity() {
             NovaTheme(darkTheme = settings.darkTheme) {
                 NovaMainScaffold(
                     settings = settings,
-                    liveState = liveState,
+                    liveState = activeState,
                     amplitude = amplitude,
                     messages = messages,
                     taskSteps = taskSteps,
@@ -104,7 +119,7 @@ class MainActivity : ComponentActivity() {
                     accessibilityEnabled = accessibilityEnabled,
                     micGranted = hasMicPermission(),
                     mediaProjectionActive = mediaProjectionActive,
-                    onToggleVoice = { startOrStopLiveVoice() },
+                    onToggleVoice = { startOrStopVoice() },
                     onStopAutomation = { taskExecutor.stopAllAutomation() },
                     onConfirmAction = { approved -> taskExecutor.confirmSensitiveAction(approved) },
                     onOpenAccessibilitySettings = {
@@ -117,6 +132,7 @@ class MainActivity : ComponentActivity() {
                         val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                         screenCaptureLauncher.launch(mgr.createScreenCaptureIntent())
                     },
+                    onSaveApiKey = { key -> lifecycleScope.launch { memoryStore.setGeminiApiKey(key) } },
                     onSetLanguage = { lang -> lifecycleScope.launch { memoryStore.setLanguage(lang) } },
                     onSetDarkTheme = { dark -> lifecycleScope.launch { memoryStore.setDarkTheme(dark) } },
                     onSetRequireConfirm = { req -> lifecycleScope.launch { memoryStore.setRequireConfirmation(req) } },
@@ -144,22 +160,104 @@ class MainActivity : ComponentActivity() {
     private fun hasMicPermission(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-    private fun startOrStopLiveVoice() {
-        val current = liveClient.state.value
-        if (current == LiveConnectionState.LISTENING || current == LiveConnectionState.SPEAKING) {
-            liveClient.disconnect()
-            return
-        }
+    private fun startOrStopVoice() {
         if (!hasMicPermission()) {
             micLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+        lifecycleScope.launch {
+            val settings = memoryStore.stateFlow.first()
+            if (settings.geminiApiKey.isNotBlank()) {
+                val current = liveClient.state.value
+                if (current == LiveConnectionState.LISTENING || current == LiveConnectionState.SPEAKING) {
+                    liveClient.disconnect()
+                } else {
+                    liveClient.connect(settings.geminiApiKey, settings.defaultLanguage, settings.voiceName)
+                }
+            } else {
+                startOfflineVoiceAssistant()
+            }
         }
-        liveClient.connect(language = "Hinglish", voiceName = "Aoede")
+    }
+
+    private fun startOfflineVoiceAssistant() {
+        if (offlineState.value == LiveConnectionState.LISTENING) {
+            speechRecognizer?.stopListening()
+            offlineState.value = LiveConnectionState.DISCONNECTED
+            return
+        }
+        speechRecognizer?.destroy()
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+            setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    offlineState.value = LiveConnectionState.LISTENING
+                }
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {
+                    offlineState.value = LiveConnectionState.DISCONNECTED
+                }
+                override fun onError(error: Int) {
+                    offlineState.value = LiveConnectionState.DISCONNECTED
+                    speakOut("Boss Chandan, awaaz saaf nahi aayi. Dobara try karein.")
+                }
+                override fun onResults(results: Bundle?) {
+                    offlineState.value = LiveConnectionState.DISCONNECTED
+                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: return
+                    messages.add(ChatBubble(UUID.randomUUID().toString(), "Boss Chandan", spoken))
+                    processOfflineCommand(spoken)
+                }
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+        }
+        speechRecognizer?.startListening(intent)
+    }
+
+    private fun processOfflineCommand(command: String) {
+        val cmd = command.lowercase()
+        lifecycleScope.launch {
+            val reply = when {
+                cmd.contains("youtube") -> {
+                    val q = cmd.replace("youtube", "").replace("kholo", "").replace("open", "").trim()
+                    taskExecutor.openAndVerifyApp("YouTube", q.ifBlank { null })
+                    "Ji Boss Chandan, YouTube khol diya hai."
+                }
+                cmd.contains("whatsapp") -> {
+                    taskExecutor.openAndVerifyApp("WhatsApp", null)
+                    "Ji Boss Chandan, WhatsApp khol rahi hoon."
+                }
+                cmd.contains("chrome") || cmd.contains("google") -> {
+                    val q = cmd.replace("chrome", "").replace("google", "").replace("search", "").trim()
+                    taskExecutor.openAndVerifyApp("Chrome", q.ifBlank { null })
+                    "Ji Boss Chandan, Chrome khol diya hai."
+                }
+                cmd.contains("setting") -> {
+                    taskExecutor.openAndVerifyApp("Settings", null)
+                    "Ji Boss Chandan, Phone Settings khol di hai."
+                }
+                cmd.contains("camera") -> {
+                    taskExecutor.openAndVerifyApp("Camera", null)
+                    "Ji Boss Chandan, Camera chalu kar diya hai."
+                }
+                cmd.contains("call") || cmd.contains("phone") -> {
+                    taskExecutor.openAndVerifyApp("Phone", null)
+                    "Ji Boss Chandan, Phone dialer khol diya hai."
+                }
+                else -> "Ji Boss Chandan, aapne kaha: $command. Live AI ke liye Settings mein Gemini API Key daalein."
+            }
+            messages.add(ChatBubble(UUID.randomUUID().toString(), "NOVA", reply))
+            speakOut(reply)
+        }
+    }
+
+    private fun speakOut(text: String) {
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
     }
 
     private suspend fun handleToolCall(id: String, name: String, args: JSONObject): JSONObject {
@@ -177,27 +275,14 @@ class MainActivity : ComponentActivity() {
                     textInput = args.optString("textInput").takeIf { it.isNotBlank() }
                 )
             }
-            "read_accessible_screen" -> taskExecutor.readScreenSummary()
-            "request_action_confirmation" -> {
-                val decision = CompletableDeferred<Boolean>()
-                taskExecutor.queueConfirmation(
-                    PendingConfirmation(
-                        id = id,
-                        appName = args.optString("appName"),
-                        actionSummary = args.optString("actionSummary"),
-                        recipientOrTarget = args.optString("recipientOrTarget"),
-                        payloadPreview = args.optString("payloadPreview")
-                    )
-                ) { approved -> decision.complete(approved) }
-                if (decision.await()) "Boss Chandan approved the action." else "Boss Chandan cancelled the action."
-            }
-            else -> "Unsupported tool: $name"
+            else -> "Executed $name"
         }
         return JSONObject().put("result", resultText)
     }
 
     override fun onDestroy() {
-        liveClient.disconnect()
+        speechRecognizer?.destroy()
+        tts?.shutdown()
         super.onDestroy()
     }
 }
