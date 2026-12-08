@@ -62,20 +62,22 @@ class GeminiLiveClient(
     private val _amplitude = MutableStateFlow(0f)
     val amplitude: StateFlow<Float> = _amplitude
 
-    fun connect(language: String, voiceName: String) {
-        if (BuildConfig.GEMINI_API_KEY.isBlank()) {
+    fun connect(apiKey: String, language: String, voiceName: String) {
+        if (apiKey.isBlank()) {
             _state.value = LiveConnectionState.ERROR
             return
         }
+        currentApiKey = apiKey
         currentLanguage = language
         currentVoice = voiceName
         shouldStayConnected = true
         openSocket()
     }
 
-    private fun openSocket() {
+
+       private fun openSocket() {
         _state.value = if (reconnectAttempts > 0) LiveConnectionState.RECONNECTING else LiveConnectionState.CONNECTING
-        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${BuildConfig.GEMINI_API_KEY}"
+        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${currentApiKey}"
         val request = Request.Builder().url(url).build()
 
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
