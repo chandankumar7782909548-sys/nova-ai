@@ -375,15 +375,16 @@ fun SafeDrawableImage(
             null
         }
     }
-    if (bitmap != null) {
+        if (bitmap != null) {
         Image(
-            bitmap = androidx.compose.ui.graphics.asImageBitmap(bitmap),
+            bitmap = asImageBitmap(bitmap),
             contentDescription = contentDescription,
             contentScale = contentScale,
             modifier = modifier
         )
     }
 }
+
 
 @Composable
 fun AboutNovaTab() {
