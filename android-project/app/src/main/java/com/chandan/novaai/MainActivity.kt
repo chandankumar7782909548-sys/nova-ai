@@ -405,3 +405,42 @@ class MainActivity : ComponentActivity() {
                         if (!text.isNullOrBlank()) return@withContext text.trim()
                     }
                 }
+                buildLocalCompanionReply(userText, actionResult)
+            } catch (_: Exception) {
+                buildLocalCompanionReply(userText, actionResult)
+            }
+        }
+    }
+
+    private fun speakOut(text: String) {
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+    }
+
+    private suspend fun handleToolCall(id: String, name: String, args: JSONObject): JSONObject {
+        val resultText = when (name) {
+            "open_app" -> {
+                val app = args.optString("appName")
+                val query = args.optString("queryOrTarget").takeIf { it.isNotBlank() }
+                memoryStore.recordAppUsage(app)
+                taskExecutor.openAndVerifyApp(app, query)
+            }
+            "perform_accessibility_action" -> {
+                taskExecutor.performAccessibilityAction(
+                    action = args.optString("action"),
+                    targetLabel = args.optString("targetLabel").takeIf { it.isNotBlank() },
+                    textInput = args.optString("textInput").takeIf { it.isNotBlank() }
+                )
+            }
+            else -> "Executed $name"
+        }
+        return JSONObject().put("result", resultText)
+    }
+
+    override fun onDestroy() {
+        keepListening = false
+        speechRecognizer?.destroy()
+        tts?.shutdown()
+        super.onDestroy()
+    }
+}
+
