@@ -77,7 +77,7 @@ class GeminiLiveClient(
 
        private fun openSocket() {
         _state.value = if (reconnectAttempts > 0) LiveConnectionState.RECONNECTING else LiveConnectionState.CONNECTING
-        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${currentApiKey}"
+        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=${currentApiKey}"
         val request = Request.Builder().url(url).build()
 
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
@@ -90,9 +90,15 @@ class GeminiLiveClient(
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
-                handleServerMessage(ws, text)
-            }
+                handleServerMessage(ws, text) 
+                
+            } 
 
+           override fun onMessage(ws: WebSocket, bytes: okio.ByteString) {
+               handleServerMessage(ws, bytes.utf8())
+         }
+
+   
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                 stopAudioCaptureOnly()
                 if (shouldStayConnected && reconnectAttempts < 5) {
@@ -168,7 +174,7 @@ class GeminiLiveClient(
 
         val setup = JSONObject().apply {
             put("setup", JSONObject().apply {
-                put("model", "models/gemini-4-live")
+            put("model", "models/gemini-2.5-flash-native-audio-preview-12-2025")
                 put("generationConfig", JSONObject().apply {
                     put("responseModalities", JSONArray().put("AUDIO"))
                     put("speechConfig", JSONObject().apply {
@@ -256,7 +262,7 @@ class GeminiLiveClient(
         }
     }
 
-    @SuppressLint("MissingPermission")
+        @SuppressLint("MissingPermission")
     private fun startMicStreaming(ws: WebSocket) {
         val sampleRate = 16000
         val minBuf = AudioRecord.getMinBufferSize(
@@ -280,12 +286,13 @@ class GeminiLiveClient(
                 if (read > 0) {
                     _amplitude.value = calculateRms(buffer, read)
                     val b64 = Base64.encodeToString(buffer.copyOf(read), Base64.NO_WRAP)
+                    val mediaChunk = JSONObject().apply {
+                        put("mimeType", "audio/pcm;rate=16000")
+                        put("data", b64)
+                    }
                     val chunk = JSONObject().apply {
                         put("realtimeInput", JSONObject().apply {
-                            put("audio", JSONObject().apply {
-                                put("mimeType", "audio/pcm;rate=16000")
-                                put("data", b64)
-                            })
+                            put("mediaChunks", JSONArray().put(mediaChunk))
                         })
                     }
                     ws.send(chunk.toString())
@@ -293,6 +300,7 @@ class GeminiLiveClient(
             }
         }
     }
+
 
     private fun initAudioPlayback() {
         val minBuf = AudioTrack.getMinBufferSize(
