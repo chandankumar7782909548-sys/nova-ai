@@ -11,6 +11,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,6 +32,7 @@ import com.chandan.novaai.projection.ScreenCaptureService
 import com.chandan.novaai.ui.screens.ChatBubble
 import com.chandan.novaai.ui.screens.NovaMainScaffold
 import com.chandan.novaai.ui.theme.NovaTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -46,19 +48,20 @@ class MainActivity : ComponentActivity() {
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private val offlineState = MutableStateFlow(LiveConnectionState.DISCONNECTED)
+    private var keepOfflineListening = false
 
     private val messages = mutableStateListOf(
         ChatBubble(
             id = "welcome",
             speaker = "NOVA",
-            text = "Namaste Boss Chandan! Main NOVA hoon. Bolne ke liye neeche button dabayein."
+            text = "Namaste Boss Chandan! Main NOVA hoon. Main hamesha sun rahi hoon, boliye kya kaam karna hai?"
         )
     )
 
     private val micLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startOrStopVoice()
+        if (granted) startAlwaysOnVoice()
     }
 
     private val screenCaptureLauncher = registerForActivityResult(
@@ -82,6 +85,22 @@ class MainActivity : ComponentActivity() {
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 tts?.language = Locale("hi", "IN")
+                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                        offlineState.value = LiveConnectionState.SPEAKING
+                    }
+                    override fun onDone(utteranceId: String?) {
+                        runOnUiThread {
+                            if (keepOfflineListening) startOfflineListenOnce()
+                            else offlineState.value = LiveConnectionState.DISCONNECTED
+                        }
+                    }
+                    override fun onError(utteranceId: String?) {
+                        runOnUiThread {
+                            if (keepOfflineListening) startOfflineListenOnce()
+                        }
+                    }
+                })
             }
         }
 
@@ -96,6 +115,10 @@ class MainActivity : ComponentActivity() {
                 handleToolCall(id, name, args)
             }
         )
+
+        if (hasMicPermission()) {
+            startAlwaysOnVoice()
+        }
 
         setContent {
             val settings by memoryStore.stateFlow.collectAsState(initial = NovaSettingsState())
@@ -119,8 +142,14 @@ class MainActivity : ComponentActivity() {
                     accessibilityEnabled = accessibilityEnabled,
                     micGranted = hasMicPermission(),
                     mediaProjectionActive = mediaProjectionActive,
-                    onToggleVoice = { startOrStopVoice() },
-                    onStopAutomation = { taskExecutor.stopAllAutomation() },
+                    onToggleVoice = { toggleVoice() },
+                    onStopAutomation = {
+                        keepOfflineListening = false
+                        liveClient.disconnect()
+                        speechRecognizer?.stopListening()
+                        offlineState.value = LiveConnectionState.DISCONNECTED
+                        taskExecutor.stopAllAutomation()
+                    },
                     onConfirmAction = { approved -> taskExecutor.confirmSensitiveAction(approved) },
                     onOpenAccessibilitySettings = {
                         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -132,7 +161,15 @@ class MainActivity : ComponentActivity() {
                         val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                         screenCaptureLauncher.launch(mgr.createScreenCaptureIntent())
                     },
-                    onSaveApiKey = { key -> lifecycleScope.launch { memoryStore.setGeminiApiKey(key) } },
+                    onSaveApiKey = { key ->
+                        lifecycleScope.launch {
+                            memoryStore.setGeminiApiKey(key)
+                            liveClient.disconnect()
+                            keepOfflineListening = false
+                            delay(300)
+                            startAlwaysOnVoice()
+                        }
+                    },
                     onSetLanguage = { lang -> lifecycleScope.launch { memoryStore.setLanguage(lang) } },
                     onSetDarkTheme = { dark -> lifecycleScope.launch { memoryStore.setDarkTheme(dark) } },
                     onSetRequireConfirm = { req -> lifecycleScope.launch { memoryStore.setRequireConfirmation(req) } },
@@ -156,11 +193,10 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-
     private fun hasMicPermission(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-    private fun startOrStopVoice() {
+    private fun toggleVoice() {
         if (!hasMicPermission()) {
             micLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return
@@ -169,54 +205,81 @@ class MainActivity : ComponentActivity() {
             val settings = memoryStore.stateFlow.first()
             if (settings.geminiApiKey.isNotBlank()) {
                 val current = liveClient.state.value
-                if (current == LiveConnectionState.LISTENING || current == LiveConnectionState.SPEAKING) {
+                if (current == LiveConnectionState.LISTENING || current == LiveConnectionState.SPEAKING || current == LiveConnectionState.CONNECTING) {
                     liveClient.disconnect()
                 } else {
                     liveClient.connect(settings.geminiApiKey, settings.defaultLanguage, settings.voiceName)
                 }
             } else {
-                startOfflineVoiceAssistant()
+                if (keepOfflineListening) {
+                    keepOfflineListening = false
+                    speechRecognizer?.stopListening()
+                    offlineState.value = LiveConnectionState.DISCONNECTED
+                } else {
+                    keepOfflineListening = true
+                    startOfflineListenOnce()
+                }
             }
         }
     }
 
-    private fun startOfflineVoiceAssistant() {
-        if (offlineState.value == LiveConnectionState.LISTENING) {
-            speechRecognizer?.stopListening()
+    private fun startAlwaysOnVoice() {
+        if (!hasMicPermission()) return
+        lifecycleScope.launch {
+            val settings = memoryStore.stateFlow.first()
+            if (settings.geminiApiKey.isNotBlank()) {
+                liveClient.connect(settings.geminiApiKey, settings.defaultLanguage, settings.voiceName)
+            } else {
+                keepOfflineListening = true
+                startOfflineListenOnce()
+            }
+        }
+    }
+
+    private fun startOfflineListenOnce() {
+        if (!keepOfflineListening) return
+        try {
+            speechRecognizer?.destroy()
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+                setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        offlineState.value = LiveConnectionState.LISTENING
+                    }
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {}
+                    override fun onError(error: Int) {
+                        if (keepOfflineListening) {
+                            lifecycleScope.launch {
+                                delay(600)
+                                if (keepOfflineListening) startOfflineListenOnce()
+                            }
+                        } else {
+                            offlineState.value = LiveConnectionState.DISCONNECTED
+                        }
+                    }
+                    override fun onResults(results: Bundle?) {
+                        val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                        if (!spoken.isNullOrBlank()) {
+                            messages.add(ChatBubble(UUID.randomUUID().toString(), "Boss Chandan", spoken))
+                            processOfflineCommand(spoken)
+                        } else if (keepOfflineListening) {
+                            startOfflineListenOnce()
+                        }
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) {}
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+            }
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+            }
+            speechRecognizer?.startListening(intent)
+        } catch (_: Exception) {
             offlineState.value = LiveConnectionState.DISCONNECTED
-            return
         }
-        speechRecognizer?.destroy()
-        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-            setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {
-                    offlineState.value = LiveConnectionState.LISTENING
-                }
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {
-                    offlineState.value = LiveConnectionState.DISCONNECTED
-                }
-                override fun onError(error: Int) {
-                    offlineState.value = LiveConnectionState.DISCONNECTED
-                    speakOut("Boss Chandan, awaaz saaf nahi aayi. Dobara try karein.")
-                }
-                override fun onResults(results: Bundle?) {
-                    offlineState.value = LiveConnectionState.DISCONNECTED
-                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: return
-                    messages.add(ChatBubble(UUID.randomUUID().toString(), "Boss Chandan", spoken))
-                    processOfflineCommand(spoken)
-                }
-                override fun onPartialResults(partialResults: Bundle?) {}
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
-        }
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-        }
-        speechRecognizer?.startListening(intent)
     }
 
     private fun processOfflineCommand(command: String) {
@@ -249,7 +312,7 @@ class MainActivity : ComponentActivity() {
                     taskExecutor.openAndVerifyApp("Phone", null)
                     "Ji Boss Chandan, Phone dialer khol diya hai."
                 }
-                else -> "Ji Boss Chandan, aapne kaha: $command. Live AI ke liye Settings mein Gemini API Key daalein."
+                else -> "Ji Boss Chandan, aapne kaha: $command."
             }
             messages.add(ChatBubble(UUID.randomUUID().toString(), "NOVA", reply))
             speakOut(reply)
@@ -281,6 +344,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        keepOfflineListening = false
         speechRecognizer?.destroy()
         tts?.shutdown()
         super.onDestroy()
