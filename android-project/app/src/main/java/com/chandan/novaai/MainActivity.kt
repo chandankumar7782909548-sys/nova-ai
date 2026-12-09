@@ -103,10 +103,7 @@ class MainActivity : ComponentActivity() {
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         voiceState.value = LiveConnectionState.SPEAKING
-                        // Keep mic ready for interruption
-                        runOnUiThread {
-                            if (keepListening) startListenCycle()
-                        }
+                        runOnUiThread { if (keepListening) startListenCycle() }
                     }
                     override fun onDone(utteranceId: String?) {
                         runOnUiThread {
@@ -119,9 +116,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     override fun onError(utteranceId: String?) {
-                        runOnUiThread {
-                            if (keepListening) startListenCycle()
-                        }
+                        runOnUiThread { if (keepListening) startListenCycle() }
                     }
                 })
             }
@@ -213,3 +208,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun hasMicPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun toggleAssistant() {
+        if (!hasMicPermission()) {
+            micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        if (keepListening) {
+            keepListening = false
+            tts?.stop()
+            speechRecognizer?.stopListening()
+            voiceState.value = LiveConnectionState.DISCONNECTED
+        } else {
+            startContinuousAssistant()
+        }
+    }
+
+    private fun startContinuousAssistant() {
