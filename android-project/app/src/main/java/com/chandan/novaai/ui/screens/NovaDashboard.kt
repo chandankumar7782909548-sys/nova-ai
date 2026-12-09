@@ -359,13 +359,17 @@ fun SafeDrawableImage(
         modifier = modifier,
         factory = { ctx ->
             android.widget.ImageView(ctx).apply {
-                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                layoutParams = android.view.ViewGroup.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                scaleType = android.widget.ImageView.ScaleType.FIT_XY
                 val opts = android.graphics.BitmapFactory.Options().apply {
                     inJustDecodeBounds = true
                 }
                 android.graphics.BitmapFactory.decodeResource(ctx.resources, resId, opts)
                 var sample = 1
-                while (opts.outWidth / sample > 700 || opts.outHeight / sample > 700) {
+                while (opts.outWidth / sample > 800 || opts.outHeight / sample > 800) {
                     sample *= 2
                 }
                 val loadOpts = android.graphics.BitmapFactory.Options().apply {
@@ -377,6 +381,7 @@ fun SafeDrawableImage(
         }
     )
 }
+
 
 
 
